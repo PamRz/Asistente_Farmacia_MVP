@@ -55,8 +55,13 @@ st.caption(f"Base de datos conectada en: {DB_PATH}")
 st.divider()
     
 # --- CREACIÓN DE PESTAÑAS DE NAVEGACIÓN ---
-tab1, tab2, tab3, tab4 = st.tabs(["📢 Boletines Generales / Específicos", "💊 Catálogo Completo", "⚠️ Alertas ANMAT", "🧪 Simulador de Mostrador"])
-    
+tab1, tab2, tab3, tab4, tab5 = st.tabs([
+    "📢 Boletines Generales / Específicos",
+    "💊 Catálogo Completo",
+    "⚠️ Alertas ANMAT",
+    "🧪 Simulador de Mostrador",
+    "🔐 Usuarios y Suscripciones",
+])    
 # ==========================================
 # PESTAÑA 1: BOLETINES
 # ==========================================
@@ -484,5 +489,106 @@ with tab4:
         else:
             st.success(f"No hay normativas registradas para {os_simulada} y {droga_simulada}.")
     conn_sim.close()
+# ==========================================
+# PESTAÑA 5: USUARIOS Y SUSCRIPCIONES
+# ==========================================
+with tab5:
+    st.subheader("➕ Dar de Alta Nueva Farmacia / Usuario")
+    with st.form("form_nuevo_usuario"):
+        col_u1, col_u2 = st.columns(2)
+        with col_u1:
+            nuevo_usuario = st.text_input("Usuario (sin espacios, ej: farmacia_centro):")
+            nueva_farmacia = st.text_input("Nombre de la Farmacia:")
+        with col_u2:
+            nueva_pass = st.text_input("Contraseña inicial:", type="password")
+            fecha_venc_default = date.today() + timedelta(days=30)
+            nueva_fecha_venc = st.date_input("Fecha de vencimiento (por defecto +30 días):", value=fecha_venc_default)
+
+        if st.form_submit_button("Guardar Usuario"):
+            u_limpio = nuevo_usuario.strip().lower()
+            if not u_limpio or not nueva_farmacia.strip() or not nueva_pass.strip():
+                st.error("❌ Todos los campos son obligatorios.")
+            else:
+                try:
+                    conn_u = sqlite3.connect(DB_PATH)
+                    conn_u.execute("""
+                        INSERT INTO usuarios (usuario, password_hash, nombre_farmacia, activo, fecha_vencimiento)
+                        VALUES (?, ?, ?, 1, ?)
+                    """, (u_limpio, hashear_password(nueva_pass), nueva_farmacia.strip(), nueva_fecha_venc.isoformat()))
+                    conn_u.commit()
+                    st.success(f"✅ Usuario '{u_limpio}' creado con vencimiento el {nueva_fecha_venc.strftime('%d/%m/%Y')}.")
+                    st.rerun()
+                except sqlite3.IntegrityError:
+                    st.error("❌ Ese nombre de usuario ya existe.")
+                except Exception as e:
+                    st.error(f"Error de base de datos: {e}")
+                finally:
+                    conn_u.close()
+
+    st.divider()
+    st.subheader("📋 Clientes y Estado de Suscripciones")
+
+    conn_u_list = sqlite3.connect(DB_PATH)
+    df_usuarios = pd.read_sql_query("""
+        SELECT id_usuario AS 'ID', usuario AS 'Usuario', nombre_farmacia AS 'Farmacia',
+               activo AS 'Activo', fecha_vencimiento AS 'Vencimiento'
+        FROM usuarios
+        ORDER BY fecha_vencimiento ASC
+    """, conn_u_list)
+    conn_u_list.close()
+
+    if df_usuarios.empty:
+        st.info("Todavía no hay usuarios cargados.")
+    else:
+        hoy = date.today()
+        df_vista = df_usuarios.copy()
+        df_vista["Estado"] = df_vista["Activo"].apply(lambda x: "✅ Activo" if x == 1 else "🚫 Suspendido")
+        df_vista["Días Restantes"] = df_vista["Vencimiento"].apply(lambda f: (date.fromisoformat(f) - hoy).days)
+        st.dataframe(
+            df_vista[["ID", "Usuario", "Farmacia", "Estado", "Vencimiento", "Días Restantes"]],
+            width="stretch",
+            hide_index=True,
+        )
+
+        st.divider()
+        st.markdown("### ✏️ Gestionar Suscripción / Contraseña")
+        opciones_u = ["-"] + df_usuarios["Usuario"].tolist()
+        u_editar = st.selectbox("Seleccioná el usuario a gestionar:", options=opciones_u, key="sel_edit_user")
+
+        if u_editar != "-":
+            fila_u = df_usuarios[df_usuarios["Usuario"] == u_editar].iloc[0]
+            venc_actual = date.fromisoformat(fila_u["Vencimiento"])
+
+            if st.button("💳 Renovar +30 días desde hoy", key="btn_renovar_30"):
+                base_fecha = max(hoy, venc_actual)
+                nueva_f = (base_fecha + timedelta(days=30)).isoformat()
+                with sqlite3.connect(DB_PATH) as conn_ren:
+                    conn_ren.execute("UPDATE usuarios SET fecha_vencimiento = ?, activo = 1 WHERE usuario = ?", (nueva_f, u_editar))
+                    conn_ren.commit()
+                st.success(f"✅ Suscripción de '{u_editar}' extendida hasta {nueva_f}.")
+                st.rerun()
+
+            with st.form("form_editar_usuario"):
+                upd_activo = st.checkbox("Cuenta activa", value=(fila_u["Activo"] == 1))
+                upd_venc = st.date_input("Fecha de vencimiento manual:", value=venc_actual)
+                upd_pass = st.text_input("Nueva contraseña (dejar vacío para no cambiarla):", type="password")
+
+                if st.form_submit_button("💾 Guardar Cambios de Usuario"):
+                    with sqlite3.connect(DB_PATH) as conn_upd_u:
+                        if upd_pass.strip():
+                            conn_upd_u.execute("""
+                                UPDATE usuarios
+                                SET activo = ?, fecha_vencimiento = ?, password_hash = ?
+                                WHERE usuario = ?
+                            """, (1 if upd_activo else 0, upd_venc.isoformat(), hashear_password(upd_pass), u_editar))
+                        else:
+                            conn_upd_u.execute("""
+                                UPDATE usuarios
+                                SET activo = ?, fecha_vencimiento = ?
+                                WHERE usuario = ?
+                            """, (1 if upd_activo else 0, upd_venc.isoformat(), u_editar))
+                        conn_upd_u.commit()
+                    st.success(f"✅ Usuario '{u_editar}' actualizado.")
+                    st.rerun()
 
 #para abrirlo: python -m streamlit run panel_local.py
