@@ -76,15 +76,22 @@ def cargar_alertas_anmat():
         FROM alerta_anmat
         WHERE estado = 'activo'
     """)
-def obtener_boletines_activos(nombre_os, nombre_droga):
-    return consultar("""
+def obtener_boletines_activos(nombre_os, nombre_droga=None):
+    if nombre_droga:
+        filtro_droga = "(m.nombre_droga = ? OR b.id_medicamento IS NULL)"
+        params = (nombre_os, nombre_droga)
+    else:
+        filtro_droga = "b.id_medicamento IS NULL"
+        params = (nombre_os,)
+
+    return consultar(f"""
         SELECT b.tipo_alerta, b.mensaje, b.fecha_vigencia, m.nombre_droga
         FROM boletin_os b
         JOIN obra_social o ON b.id_obra_social = o.id_obra_social
         LEFT JOIN medicamento m ON b.id_medicamento = m.id_medicamento
         WHERE o.nombre_os = ?
           AND b.estado = 'activo'
-          AND (m.nombre_droga = ? OR b.id_medicamento IS NULL)
+          AND {filtro_droga}
         ORDER BY
           CASE b.tipo_alerta
             WHEN 'critica' THEN 1
@@ -92,7 +99,7 @@ def obtener_boletines_activos(nombre_os, nombre_droga):
             WHEN 'informativa' THEN 3
             ELSE 4
           END
-    """, (nombre_os, nombre_droga))
+    """, params)
 
 def drogas_con_boletin_activo(nombre_os):
     filas = consultar("""
@@ -107,6 +114,43 @@ def drogas_con_boletin_activo(nombre_os):
 # ==========================================
 # FORMATO Y COMPONENTES VISUALES
 # ==========================================
+# agregamos un estilo CSS para mejorar la apariencia de los botones de enlace
+def mostrar_alertas_generales(alertas, nombre_os):
+    urgentes = [a for a in alertas if a[0] in ("critica", "advertencia")]
+    informativas = [a for a in alertas if a[0] == "informativa"]
+
+    # Armamos un resumen corto para el título del expander
+    resumen = []
+    if urgentes:
+        resumen.append(f"🚨 {len(urgentes)} urgentes")
+    if informativas:
+        resumen.append(f"ℹ️ {len(informativas)} informativas")
+    detalle_titulo = f" ({' · '.join(resumen)})" if resumen else ""
+
+    with st.expander(f"📢 Normativas generales de {nombre_os}{detalle_titulo}", expanded=False):
+        tab_urg, tab_info = st.tabs([
+            f"🚨 Críticas y Avisos ({len(urgentes)})",
+            f"📋 Informativas ({len(informativas)})",
+        ])
+
+        with tab_urg:
+            if not urgentes:
+                st.caption("No hay alertas críticas ni advertencias vigentes.")
+            else:
+                for tipo, mensaje, fecha in urgentes:
+                    mostrar_alerta(tipo, f"**{mensaje}**  \n*(Vigente desde: {fecha})*")
+
+        with tab_info:
+            if not informativas:
+                st.caption("No hay normativas informativas cargadas.")
+            else:
+                for i, (_, mensaje, fecha) in enumerate(informativas):
+                    st.markdown(f"• {mensaje}")
+                    st.caption(f"Vigente desde: {fecha}")
+                    if i < len(informativas) - 1:
+                        st.divider()
+
+
 def formato_moneda(valor, cero_es_sin_dato=False):
     if pd.isna(valor) or (cero_es_sin_dato and valor == 0):
         return "s/d"
@@ -167,12 +211,20 @@ with col_izq:
     if url_vademecum:
         st.link_button(f"🔗 Verificar en el Vademécum Oficial de {os_seleccionada}", url_vademecum)
 
-#  Cargamos alertas de la OS si hay una búsqueda activa
-if os_seleccionada != "-" and droga_seleccionada != "-":
-    boletines = obtener_boletines_activos(os_seleccionada, droga_seleccionada)
+
+# 1. Cargamos alertas generales apenas se elige una Obra Social
+if os_seleccionada != "-":
+    droga_param = droga_seleccionada if droga_seleccionada != "-" else None
+    boletines = obtener_boletines_activos(os_seleccionada, droga_param)
     alertas_generales = [(t, m, f) for t, m, f, droga in boletines if not droga]
     alertas_especificas = [(t, m, f) for t, m, f, droga in boletines if droga]
 
+    with col_der:
+        if alertas_generales:
+            mostrar_alertas_generales(alertas_generales, os_seleccionada)
+
+# 1b. Si además eligió un medicamento, mostramos alertas específicas y requisitos
+if os_seleccionada != "-" and droga_seleccionada != "-":
     resultado = df_normativas[
         (df_normativas["Obra Social"] == os_seleccionada)
         & (df_normativas["Medicamento"] == droga_seleccionada)
@@ -182,17 +234,13 @@ if os_seleccionada != "-" and droga_seleccionada != "-":
         if alertas_especificas:
             st.markdown(f"### 💊 Alerta para {droga_seleccionada}")
             mostrar_alertas(alertas_especificas, columnas=1)
-            
+
         if not resultado.empty:
             requisitos = resultado["Requisitos Extras"].dropna().unique()
             if len(requisitos) > 0:
                 lista = "\n".join(f"• {r}" for r in requisitos)
                 st.info(f"📋 **Requisitos de Auditoría:**\n\n{lista}")
 
-    with col_der:
-        if alertas_generales:
-            with st.expander(f"📢 Ver normativas generales de {os_seleccionada}", expanded=False):
-                mostrar_alertas(alertas_generales, columnas=1)
 
 # 2. Cargamos SIEMPRE las alertas de ANMAT en la columna derecha (debajo de las de OS)
 with col_der:
