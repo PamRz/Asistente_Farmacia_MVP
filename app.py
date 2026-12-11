@@ -3,8 +3,7 @@ from contextlib import closing
 import pandas as pd
 import streamlit as st
 from pathlib import Path
-
-
+from auth import requerir_login
 # Ruta  independiente del sistema operativo para la base de datos
 
 DB_PATH = Path(__file__).resolve().parent / "asistente_farmacia.db"
@@ -25,6 +24,7 @@ ESTILOS_ALERTA = {
 #  Configuración de la página
 st.set_page_config(page_title="FarmaCheck", page_icon="📝", layout="wide")
 st.title("📝 FarmaCheck")
+requerir_login(DB_PATH)
 st.warning(
     "⚠️ **Aviso Legal:** Herramienta de consulta preventiva basada en boletines oficiales. "
     "La validación en el sistema oficial y la dispensa final son responsabilidad exclusiva "
