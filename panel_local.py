@@ -6,6 +6,9 @@ import streamlit as st
 import sqlite3
 import pandas as pd
 from pathlib import Path
+import hashlib
+import os
+from datetime import date, timedelta
 
 # CORRECCIÓN DE RUTA
 DB_PATH = Path(__file__).resolve().parent / "asistente_farmacia.db"
@@ -22,10 +25,25 @@ try:
     if 'estado' not in cols:
         cur_mig.execute("ALTER TABLE alerta_anmat ADD COLUMN estado TEXT DEFAULT 'activo'")
         conn_mig.commit()
+    cur_mig.execute("""
+        CREATE TABLE IF NOT EXISTS usuarios (
+            id_usuario INTEGER PRIMARY KEY AUTOINCREMENT,
+            usuario TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL,
+            nombre_farmacia TEXT NOT NULL,
+            activo INTEGER NOT NULL DEFAULT 1,
+            fecha_vencimiento TEXT NOT NULL
+        )
+    """)
+    conn_mig.commit()
 except Exception as e:
     print(f"Error en migración: {e}")
 finally:
     conn_mig.close()
+def hashear_password(password: str) -> str:
+    salt = os.urandom(16).hex()
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 100_000).hex()
+    return f"{salt}${dk}"
 # ==========================================
 
 # Configuración de esta página
